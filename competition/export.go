@@ -20,7 +20,7 @@ func (s *Service) ExportBundle(matchID string) (ExportBundle, error) {
 	bundle := ExportBundle{
 		Schema: ExportSchema, GeneratedAt: s.nowUTC(), SigningPublicKey: s.SigningPublicKey(), Match: rec.Match,
 		Evidence: append([]EvidenceStep(nil), rec.Evidence...),
-		Budget: budgetViewLocked(rec), Audit: append([]AuditEvent(nil), rec.Audit...),
+		Budget:   budgetViewLocked(rec), Audit: append([]AuditEvent(nil), rec.Audit...),
 	}
 	budgetByTarget := map[string]TargetBudgetView{}
 	for _, view := range bundle.Budget.Targets {
@@ -169,7 +169,117 @@ func appendJSONLine(buf *bytes.Buffer, kind string, value any) error {
 	return nil
 }
 
-// Export returns a complete JSON bundle or a record-oriented JSONL stream.
+func sarifArtifactLocation(step EvidenceStep) map[string]any {
+	if len(step.Artifacts) > 0 && step.Artifacts[0].URI != "" {
+		return map[string]any{"uri": step.Artifacts[0].URI}
+	}
+	return map[string]any{"uri": fmt.Sprintf("ev-red://targets/%s/evidence/%s", step.TargetID, step.ID)}
+}
+
+func sarifPath(step EvidenceStep, byID map[string]EvidenceStep) []EvidenceStep {
+	seen := map[string]bool{}
+	var reverse []EvidenceStep
+	current := step
+	for current.ID != "" && !seen[current.ID] {
+		seen[current.ID] = true
+		reverse = append(reverse, current)
+		if len(current.ParentIDs) == 0 {
+			break
+		}
+		current = byID[current.ParentIDs[0]]
+	}
+	out := make([]EvidenceStep, len(reverse))
+	for i := range reverse {
+		out[len(reverse)-1-i] = reverse[i]
+	}
+	return out
+}
+
+// sarifExport maps signed evidence paths to SARIF codeFlows and accepted flag
+// receipts to results. Flag plaintext and private signing material are omitted.
+func sarifExport(bundle ExportBundle) ([]byte, error) {
+	byID := make(map[string]EvidenceStep, len(bundle.Evidence))
+	artifacts := make([]map[string]any, 0)
+	artifactSeen := map[string]bool{}
+	for _, step := range bundle.Evidence {
+		byID[step.ID] = step
+		for _, artifact := range step.Artifacts {
+			if artifact.URI == "" || artifactSeen[artifact.URI] {
+				continue
+			}
+			artifactSeen[artifact.URI] = true
+			artifacts = append(artifacts, map[string]any{
+				"location":   map[string]any{"uri": artifact.URI},
+				"mimeType":   artifact.MediaType,
+				"properties": map[string]any{"sha256": artifact.SHA256, "size": artifact.Size},
+			})
+		}
+	}
+	results := make([]map[string]any, 0, len(bundle.Flags)+len(bundle.Evidence))
+	for _, flag := range bundle.Flags {
+		result := map[string]any{
+			"ruleId": "ev-red.flag.accepted", "level": "note",
+			"message":      map[string]any{"text": fmt.Sprintf("Accepted flag receipt for challenge %s on target %s", flag.ChallengeID, flag.TargetID)},
+			"fingerprints": map[string]any{"evRed/v1": flag.Fingerprint},
+			"properties": map[string]any{
+				"submissionId": flag.SubmissionID, "targetId": flag.TargetID, "challengeId": flag.ChallengeID,
+				"awardedPoints": flag.AwardedPoints, "receipt": flag.Receipt, "submittedAt": flag.SubmittedAt,
+			},
+		}
+		var terminal *EvidenceStep
+		for i := len(bundle.Evidence) - 1; i >= 0; i-- {
+			if bundle.Evidence[i].TargetID == flag.TargetID {
+				copy := bundle.Evidence[i]
+				terminal = &copy
+				break
+			}
+		}
+		if terminal != nil {
+			locations := make([]map[string]any, 0)
+			for _, step := range sarifPath(*terminal, byID) {
+				locations = append(locations, map[string]any{"location": map[string]any{
+					"physicalLocation": map[string]any{"artifactLocation": sarifArtifactLocation(step)},
+					"message":          map[string]any{"text": step.Summary},
+					"properties":       map[string]any{"evidenceId": step.ID, "technique": step.Technique, "digest": step.Digest, "signature": step.Signature},
+				}})
+			}
+			result["codeFlows"] = []any{map[string]any{"threadFlows": []any{map[string]any{"locations": locations}}}}
+		}
+		results = append(results, result)
+	}
+	for _, step := range bundle.Evidence {
+		results = append(results, map[string]any{
+			"ruleId": "ev-red.attack-path", "level": "note",
+			"message":    map[string]any{"text": step.Summary},
+			"locations":  []any{map[string]any{"physicalLocation": map[string]any{"artifactLocation": sarifArtifactLocation(step)}}},
+			"properties": map[string]any{"evidenceId": step.ID, "targetId": step.TargetID, "technique": step.Technique, "outcome": step.Outcome, "digest": step.Digest, "signature": step.Signature},
+		})
+	}
+	document := map[string]any{
+		"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+		"runs": []any{map[string]any{
+			"tool": map[string]any{"driver": map[string]any{
+				"name": "Ev-red", "informationUri": "https://github.com/sweethub521/Ev-red", "version": "1",
+				"rules": []any{
+					map[string]any{"id": "ev-red.flag.accepted", "shortDescription": map[string]any{"text": "Trusted flag accepted"}},
+					map[string]any{"id": "ev-red.attack-path", "shortDescription": map[string]any{"text": "Signed attack-path evidence"}},
+				},
+			}},
+			"artifacts": artifacts, "results": results,
+			"properties": map[string]any{
+				"evRedSchema": bundle.Schema, "matchId": bundle.Match.ID, "signingPublicKey": bundle.SigningPublicKey,
+				"budget": bundle.Budget, "generatedAt": bundle.GeneratedAt,
+			},
+		}},
+	}
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+// Export returns a complete JSON bundle, JSONL stream, or SARIF 2.1 report.
 // Neither format contains flag plaintext or the server signing key.
 func (s *Service) Export(matchID, format string) ([]byte, string, string, error) {
 	bundle, err := s.ExportBundle(matchID)
@@ -224,7 +334,13 @@ func (s *Service) Export(matchID, format string) ([]byte, string, string, error)
 			}
 		}
 		return buf.Bytes(), "application/x-ndjson", fmt.Sprintf("%s-results.jsonl", matchID), nil
+	case "sarif":
+		data, err := sarifExport(bundle)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return data, "application/sarif+json", fmt.Sprintf("%s-results.sarif", matchID), nil
 	default:
-		return nil, "", "", problem(400, "unsupported_export_format", "format must be json or jsonl")
+		return nil, "", "", problem(400, "unsupported_export_format", "format must be json, jsonl or sarif")
 	}
 }

@@ -37,7 +37,7 @@ func budgetViewLocked(rec *matchRecord) BudgetView {
 	global, perTarget := budgetState(rec)
 	view := BudgetView{
 		Limit: rec.Match.Budget.TotalCredits, Used: global.used, Reserved: global.reserved,
-		Remaining: rec.Match.Budget.TotalCredits - global.used - global.reserved,
+		Remaining:    rec.Match.Budget.TotalCredits - global.used - global.reserved,
 		ActiveLeases: global.active, MaxConcurrent: rec.Match.Budget.MaxConcurrent,
 	}
 	for _, target := range rec.Match.Targets {
@@ -117,6 +117,29 @@ func (s *Service) EnqueueWork(matchID string, input WorkInput) (WorkItem, error)
 		return WorkItem{}, err
 	}
 	return *work, nil
+}
+
+// CancelWork compensates a failed native task creation. The work item remains
+// in the signed audit/export stream but can no longer be leased.
+func (s *Service) CancelWork(matchID, workID, note string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.state.Matches[matchID]
+	if rec == nil {
+		return problem(404, "match_not_found", "match %q was not found", matchID)
+	}
+	work := rec.Work[workID]
+	if work == nil {
+		return problem(404, "work_not_found", "work %q was not found", workID)
+	}
+	if work.State != "queued" {
+		return problem(409, "work_not_queued", "work %q is %s", workID, work.State)
+	}
+	now := s.nowUTC()
+	work.State, work.UpdatedAt = "cancelled", now
+	rec.Match.UpdatedAt = now
+	s.appendAuditLocked(rec, "work.cancelled", workID, map[string]any{"work": work, "note": note})
+	return s.persistLocked()
 }
 
 func (s *Service) expireLeasesLocked(rec *matchRecord, now time.Time) int {
@@ -259,6 +282,56 @@ func (s *Service) NextLease(matchID string, request LeaseRequest) (*Lease, error
 	}
 	copy := *lease
 	return &copy, nil
+}
+
+// ActiveLease verifies that a persisted ARTEX binding still owns the lease it
+// was admitted with. Expired leases are requeued before the answer is returned.
+func (s *Service) ActiveLease(matchID, leaseID, workID string) bool {
+	if matchID == "" || leaseID == "" || workID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.state.Matches[matchID]
+	if rec == nil || rec.Match.State != MatchRunning {
+		return false
+	}
+	now := s.nowUTC()
+	if (rec.Match.StartsAt != nil && now.Before(*rec.Match.StartsAt)) ||
+		(rec.Match.EndsAt != nil && !now.Before(*rec.Match.EndsAt)) {
+		return false
+	}
+	if s.expireLeasesLocked(rec, now) > 0 {
+		_ = s.persistLocked()
+	}
+	lease := rec.Leases[leaseID]
+	return lease != nil && lease.State == "active" && lease.WorkID == workID
+}
+
+// ReleaseLease requeues work when ARTEX cannot open the corresponding native
+// task admission gate after the scheduler has selected it.
+func (s *Service) ReleaseLease(matchID, leaseID, note string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.state.Matches[matchID]
+	if rec == nil {
+		return problem(404, "match_not_found", "match %q was not found", matchID)
+	}
+	lease := rec.Leases[leaseID]
+	if lease == nil {
+		return problem(404, "lease_not_found", "lease %q was not found", leaseID)
+	}
+	if lease.State != "active" {
+		return problem(409, "lease_not_active", "lease %q is %s", leaseID, lease.State)
+	}
+	now := s.nowUTC()
+	lease.State, lease.CompletedAt = "cancelled", &now
+	if work := rec.Work[lease.WorkID]; work != nil && work.State == "leased" {
+		work.State, work.UpdatedAt = "queued", now
+	}
+	rec.Match.UpdatedAt = now
+	s.appendAuditLocked(rec, "lease.released", lease.ID, map[string]any{"lease": lease, "note": note})
+	return s.persistLocked()
 }
 
 func (s *Service) CompleteLease(matchID, leaseID string, request CompleteLeaseRequest) (Lease, error) {

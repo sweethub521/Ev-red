@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,6 +147,17 @@ func TestEvidenceGatesScoreAndIsSigned(t *testing.T) {
 	if len(bundle.Flags) != 1 || bundle.Flags[0].Status != "accepted" || bundle.Flags[0].AwardedPoints != 100 {
 		t.Fatalf("unexpected captured flags: %#v", bundle.Flags)
 	}
+	sarif, contentType, filename, err := service.Export("finals-2026", "sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contentType != "application/sarif+json" || !strings.HasSuffix(filename, ".sarif") ||
+		!bytes.Contains(sarif, []byte(`"version": "2.1.0"`)) || !bytes.Contains(sarif, []byte(`"codeFlows"`)) {
+		t.Fatalf("unexpected SARIF export: type=%s file=%s body=%s", contentType, filename, sarif)
+	}
+	if bytes.Contains(sarif, []byte("flag{trusted}")) || !json.Valid(sarif) {
+		t.Fatal("SARIF export leaked plaintext or is not valid JSON")
+	}
 }
 
 func TestWeightedSchedulingAndHardBudget(t *testing.T) {
@@ -208,6 +220,31 @@ func TestExpiredLeaseIsRequeued(t *testing.T) {
 	}
 }
 
+func TestLeaseGateAndRelease(t *testing.T) {
+	service, _ := newTestService(t, false)
+	work, err := service.EnqueueWork("finals-2026", WorkInput{TargetID: "alpha", Kind: "artex-task", Cost: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := service.NextLease("finals-2026", LeaseRequest{})
+	if err != nil || lease == nil {
+		t.Fatalf("lease: %#v %v", lease, err)
+	}
+	if !service.ActiveLease("finals-2026", lease.ID, work.ID) {
+		t.Fatal("active lease did not open native task gate")
+	}
+	if err := service.ReleaseLease("finals-2026", lease.ID, "admission failed"); err != nil {
+		t.Fatal(err)
+	}
+	if service.ActiveLease("finals-2026", lease.ID, work.ID) {
+		t.Fatal("released lease still opened native task gate")
+	}
+	next, err := service.NextLease("finals-2026", LeaseRequest{})
+	if err != nil || next == nil || next.WorkID != work.ID || next.ID == lease.ID {
+		t.Fatalf("released work was not requeued: %#v %v", next, err)
+	}
+}
+
 func TestDurableStateIsAuthenticatedAndRedacted(t *testing.T) {
 	dir := t.TempDir()
 	service, err := Open(dir)
@@ -217,7 +254,7 @@ func TestDurableStateIsAuthenticatedAndRedacted(t *testing.T) {
 	request := CreateMatchRequest{
 		Match: MatchSpec{
 			ID: "durable", Name: "Durable",
-			Budget: BudgetSpec{TotalCredits: 10, MaxConcurrent: 1},
+			Budget:  BudgetSpec{TotalCredits: 10, MaxConcurrent: 1},
 			Targets: []TargetSpec{{ID: "one", Name: "One", Weight: 1, CreditLimit: 10, MaxConcurrent: 1}},
 		},
 		Flags: []FlagSeed{{ID: "flag-one", TargetID: "one", ChallengeID: "web", Value: "flag{never-persist}", Points: 10}},

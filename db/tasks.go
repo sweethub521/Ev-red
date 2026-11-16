@@ -66,7 +66,13 @@ type Task struct {
 	ShareGlobalAssets bool `json:"share_global_assets"`
 	// WorkerCount is the per-task concurrent work-agent count. 0 means use the
 	// global settings.workers default when the engine starts this task.
-	WorkerCount int `json:"worker_count"`
+	WorkerCount              int    `json:"worker_count"`
+	Mode                     string `json:"mode"`
+	CompetitionMatchID       string `json:"competition_match_id,omitempty"`
+	CompetitionTargetID      string `json:"competition_target_id,omitempty"`
+	CompetitionBudgetCredits int64  `json:"competition_budget_credits,omitempty"`
+	CompetitionWorkID        string `json:"competition_work_id,omitempty"`
+	CompetitionLeaseID       string `json:"competition_lease_id,omitempty"`
 }
 
 // TaskDeleteResult reports optional related-data cleanup performed in the same
@@ -206,6 +212,13 @@ type TaskCreateOptions struct {
 	Remark string
 	// InterceptRules 是任务级资产拦截规则,创建时随任务在同一事务内写入 task_intercept_rules。
 	InterceptRules []TaskInterceptRuleInput
+	// Competition fields bind the native ARTEX task to Ev-red's durable budget
+	// scheduler. Standard tasks leave these values empty.
+	Mode                     string
+	CompetitionMatchID       string
+	CompetitionTargetID      string
+	CompetitionBudgetCredits int64
+	CompetitionWorkID        string
 }
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
@@ -213,6 +226,21 @@ type TaskCreateOptions struct {
 func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOptions) (*Task, error) {
 	if err := NormalizeNoResultOptions(&opts); err != nil {
 		return nil, err
+	}
+	if opts.Mode == "" {
+		opts.Mode = "standard"
+	}
+	if opts.Mode != "standard" && opts.Mode != "competition" {
+		return nil, fmt.Errorf("invalid task mode %q", opts.Mode)
+	}
+	if opts.Mode == "competition" {
+		if strings.TrimSpace(opts.CompetitionMatchID) == "" || strings.TrimSpace(opts.CompetitionTargetID) == "" ||
+			opts.CompetitionBudgetCredits <= 0 || strings.TrimSpace(opts.CompetitionWorkID) == "" {
+			return nil, errors.New("competition task requires match, target, budget and work binding")
+		}
+	} else {
+		opts.CompetitionMatchID, opts.CompetitionTargetID, opts.CompetitionWorkID = "", "", ""
+		opts.CompetitionBudgetCredits = 0
 	}
 	if len(opts.SourceTaskIDs) > MaxTaskSourceCount {
 		return nil, fmt.Errorf("too many source tasks: got %d, maximum is %d", len(opts.SourceTaskIDs), MaxTaskSourceCount)
@@ -286,11 +314,16 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		NoResultSeconds: opts.NoResultSeconds, NoResultMinFindings: opts.NoResultMinFindings, NoResultMinSeverity: opts.NoResultMinSeverity,
 		TimeoutSeconds: opts.TimeoutSeconds, PlanHeartbeatSeconds: opts.PlanHeartbeatSeconds,
 		CoverageEnabled: coverageEnabled, ShareGlobalAssets: opts.ShareGlobalAssets, WorkerCount: opts.WorkerCount, Remark: opts.Remark,
+		Mode: opts.Mode, CompetitionMatchID: opts.CompetitionMatchID, CompetitionTargetID: opts.CompetitionTargetID,
+		CompetitionBudgetCredits: opts.CompetitionBudgetCredits, CompetitionWorkID: opts.CompetitionWorkID,
+	}
+	if t.Mode == "" {
+		t.Mode = "standard"
 	}
 	if err := tx.QueryRow(`
-INSERT INTO tasks(name, remark, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, coverage_enabled, worker_count, share_global_assets, no_result_seconds, no_result_min_findings, no_result_min_severity)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-RETURNING id, status, paused, created_at`, opts.Name, opts.Remark, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, coverageEnabled, opts.WorkerCount, opts.ShareGlobalAssets, opts.NoResultSeconds, opts.NoResultMinFindings, opts.NoResultMinSeverity).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
+INSERT INTO tasks(name, remark, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, coverage_enabled, worker_count, share_global_assets, no_result_seconds, no_result_min_findings, no_result_min_severity, mode, competition_match_id, competition_target_id, competition_budget_credits, competition_work_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+RETURNING id, status, paused, created_at`, opts.Name, opts.Remark, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, coverageEnabled, opts.WorkerCount, opts.ShareGlobalAssets, opts.NoResultSeconds, opts.NoResultMinFindings, opts.NoResultMinSeverity, t.Mode, opts.CompetitionMatchID, opts.CompetitionTargetID, opts.CompetitionBudgetCredits, opts.CompetitionWorkID).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
@@ -427,15 +460,29 @@ func insertTaskLLMProfiles(tx *sql.Tx, taskID int64, profileIDs []int64) error {
 
 const taskCols = `id, COALESCE(name,''), remark, category_id,
 COALESCE((SELECT category.name FROM task_categories category WHERE category.id=tasks.category_id),''),
-description, goal, exploration_id, status, paused, COALESCE(pause_reason,''), queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(coverage_enabled,true), share_global_assets, COALESCE(worker_count,0), first_run_at, deadline_at, COALESCE(active_run_seconds,0), run_segment_started_at, no_result_seconds, no_result_min_findings, no_result_min_severity, no_result_base_seconds, no_result_checked_at, stop_reason`
+description, goal, exploration_id, status, paused, COALESCE(pause_reason,''), queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(coverage_enabled,true), share_global_assets, COALESCE(worker_count,0), first_run_at, deadline_at, COALESCE(active_run_seconds,0), run_segment_started_at, no_result_seconds, no_result_min_findings, no_result_min_severity, no_result_base_seconds, no_result_checked_at, stop_reason, COALESCE(mode,'standard'), COALESCE(competition_match_id,''), COALESCE(competition_target_id,''), COALESCE(competition_budget_credits,0), COALESCE(competition_work_id,''), COALESCE(competition_lease_id,'')`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
-	if err := sc.Scan(&t.ID, &t.Name, &t.Remark, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.PauseReason, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.CoverageEnabled, &t.ShareGlobalAssets, &t.WorkerCount, &t.FirstRunAt, &t.DeadlineAt, &t.ActiveRunSeconds, &t.RunSegmentStartedAt, &t.NoResultSeconds, &t.NoResultMinFindings, &t.NoResultMinSeverity, &t.NoResultBaseSeconds, &t.NoResultCheckedAt, &t.StopReason); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.Remark, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.PauseReason, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.CoverageEnabled, &t.ShareGlobalAssets, &t.WorkerCount, &t.FirstRunAt, &t.DeadlineAt, &t.ActiveRunSeconds, &t.RunSegmentStartedAt, &t.NoResultSeconds, &t.NoResultMinFindings, &t.NoResultMinSeverity, &t.NoResultBaseSeconds, &t.NoResultCheckedAt, &t.StopReason, &t.Mode, &t.CompetitionMatchID, &t.CompetitionTargetID, &t.CompetitionBudgetCredits, &t.CompetitionWorkID, &t.CompetitionLeaseID); err != nil {
 		return nil, err
 	}
 	t.Pinned = t.PinnedAt != nil
 	return &t, nil
+}
+
+// SetTaskCompetitionLease records the scheduler lease that opens a competition
+// task's admission gate. Empty leaseID closes the gate again.
+func (d *DB) SetTaskCompetitionLease(id int64, leaseID string) error {
+	res, err := d.Exec(`UPDATE tasks SET competition_lease_id=$2
+WHERE id=$1 AND deleted_at IS NULL AND mode='competition'`, id, leaseID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("competition task %d not found", id)
+	}
+	return nil
 }
 
 // SetParentRef records a task's parent task id (编排 agent spawn_task 关联).

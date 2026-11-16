@@ -42,6 +42,7 @@ export const messages = {
   "nav.dashboard": ["仪表盘", "Dashboard"],
   "nav.chat": ["对话", "Chat"],
   "nav.tasks": ["任务", "Tasks"],
+  "nav.competition": ["红队比赛", "Red-team competition"],
   "nav.schedules": ["计划任务", "Schedules"],
   "nav.findings": ["发现", "Findings"],
   "nav.traffic": ["流量", "Traffic"],

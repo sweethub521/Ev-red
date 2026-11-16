@@ -25,6 +25,10 @@ import type {
   CompanyScopeMutation,
   CompanyScopeRule,
   Conversation,
+  CompetitionBudget,
+  CompetitionCreateRequest,
+  CompetitionLease,
+  CompetitionMatch,
   ConvTokenSummary,
   CoverageAssetRefs,
   CoverageGraphData,
@@ -242,6 +246,10 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
       const payload = (await r.json()) as { error?: unknown; code?: unknown; params?: unknown };
       if (typeof payload.error === "string" && payload.error.trim()) {
         message = payload.error.trim();
+      } else if (payload.error && typeof payload.error === "object" && !Array.isArray(payload.error)) {
+        const nested = payload.error as { message?: unknown; code?: unknown };
+        if (typeof nested.message === "string" && nested.message.trim()) message = nested.message.trim();
+        if (typeof nested.code === "string") code = nested.code;
       }
       if (typeof payload.code === "string") code = payload.code;
       if (payload.params && typeof payload.params === "object" && !Array.isArray(payload.params)) {
@@ -447,6 +455,8 @@ export const api = {
     workerCount?: number;
     interceptRules?: AssetInterceptRuleInput[];
     schedule?: ScheduleInput;
+    mode?: "standard" | "competition";
+    competition?: { matchId: string; targetId: string; budgetCredits: number; priority?: number };
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -468,7 +478,41 @@ export const api = {
       worker_count: input.workerCount ?? 0, // 0 = 用全局默认 workers
       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
       schedule: input.schedule ? schedulePayload(input.schedule) : undefined,
+      mode: input.mode ?? "standard",
+      competition: input.competition
+        ? {
+            match_id: input.competition.matchId,
+            target_id: input.competition.targetId,
+            budget_credits: input.competition.budgetCredits,
+            priority: input.competition.priority ?? 0,
+          }
+        : undefined,
     }),
+  competitionMatches: () => get<CompetitionMatch[]>("/competition/matches").then((r) => arr(r)),
+  createCompetitionMatch: (input: CompetitionCreateRequest) =>
+    post<CompetitionMatch>("/competition/matches", input),
+  startCompetitionMatch: (id: string) =>
+    post<CompetitionMatch>(`/competition/matches/${encodeURIComponent(id)}/start`, {}),
+  finishCompetitionMatch: (id: string) =>
+    post<CompetitionMatch>(`/competition/matches/${encodeURIComponent(id)}/finish`, {}),
+  competitionBudget: (id: string) =>
+    get<CompetitionBudget>(`/competition/matches/${encodeURIComponent(id)}/budget`),
+  nextCompetitionLease: (id: string, ttlSeconds = 0) =>
+    post<CompetitionLease | undefined>(`/competition/matches/${encodeURIComponent(id)}/scheduler/next`, {
+      ttl_seconds: ttlSeconds,
+    }),
+  downloadCompetitionExport: async (id: string, format: "json" | "jsonl" | "sarif") => {
+    const token = getToken();
+    const response = await apiFetch(
+      `/api/competition/matches/${encodeURIComponent(id)}/export?format=${encodeURIComponent(format)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined },
+    );
+    if (!response.ok) throw new ApiError(`导出失败：HTTP ${response.status}`);
+    return {
+      blob: await response.blob(),
+      filename: downloadFilename(response.headers.get("Content-Disposition") ?? "", `${id}-results.${format}`),
+    };
+  },
   schedules: () => get<{ schedules: TaskSchedule[] }>("/schedules").then((r) => arr(r.schedules)),
   renameSchedule: (id: number, name: string) => patch<TaskSchedule>(`/schedules/${id}/metadata`, { name }),
   updateScheduleRemark: (id: number, remark: string) => patch<TaskSchedule>(`/schedules/${id}/remark`, { remark }),

@@ -42,8 +42,19 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, dst any) error {
 	return nil
 }
 
+// RouteHooks connect generic competition scheduling to ARTEX's native task
+// admission lifecycle. Other embedders can keep using RegisterRoutes.
+type RouteHooks struct {
+	LeaseCreated   func(matchID string, lease Lease) error
+	LeaseCompleted func(matchID string, lease Lease)
+}
+
 // RegisterRoutes mounts competition endpoints on ARTEX's authenticated API mux.
 func RegisterRoutes(mux *http.ServeMux, service *Service) {
+	RegisterRoutesWithHooks(mux, service, RouteHooks{})
+}
+
+func RegisterRoutesWithHooks(mux *http.ServeMux, service *Service, hooks RouteHooks) {
 	mux.HandleFunc("GET /api/competition/matches", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, service.ListMatches())
 	})
@@ -140,6 +151,13 @@ func RegisterRoutes(mux *http.ServeMux, service *Service) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if hooks.LeaseCreated != nil {
+			if err := hooks.LeaseCreated(r.PathValue("id"), *lease); err != nil {
+				_ = service.ReleaseLease(r.PathValue("id"), lease.ID, err.Error())
+				writeError(w, err)
+				return
+			}
+		}
 		writeJSON(w, http.StatusCreated, lease)
 	})
 	mux.HandleFunc("POST /api/competition/matches/{id}/leases/{leaseID}/complete", func(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +170,9 @@ func RegisterRoutes(mux *http.ServeMux, service *Service) {
 		if err != nil {
 			writeError(w, err)
 			return
+		}
+		if hooks.LeaseCompleted != nil {
+			hooks.LeaseCompleted(r.PathValue("id"), lease)
 		}
 		writeJSON(w, http.StatusOK, lease)
 	})

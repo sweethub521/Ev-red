@@ -40,6 +40,28 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	}
 }
 
+// queueCompetitionTask performs the normal task seeding but keeps the engine
+// behind ARTEX's durable queue until the competition scheduler grants a lease.
+func (s *Server) queueCompetitionTask(t *Task, seedText string, seedFirstIntent bool) error {
+	if !s.engine.beginTaskOperation(t.ID) {
+		return fmt.Errorf("task %s is unavailable for competition queue", t.ID)
+	}
+	s.seed(t, seedText)
+	if seedFirstIntent {
+		s.seedFirstIntent(t)
+	}
+	s.engine.Pause(t.ID, agent.Causef("competition_budget_pending", "等待比赛预算租约",
+		"任务已进入多目标预算调度队列，获得有效租约后才会启动"))
+	err := s.m.EnqueueTask(t.ID, "bootstrap")
+	s.engine.decInflight(t.ID)
+	if err != nil {
+		return err
+	}
+	s.engine.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+		Summary: fmt.Sprintf("已进入比赛调度：match=%s target=%s budget=%d credits", t.CompetitionMatchID, t.CompetitionTargetID, t.CompetitionBudgetCredits)})
+	return nil
+}
+
 func (s *Server) startTaskEngine(t *Task) {
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
@@ -224,7 +246,8 @@ func (s *Server) admitTaskWhenScheduledWithGenerationChecked(t *Task, mode strin
 
 	readyBacklog := enabled && s.hasReadyQueuedTask(t.ID)
 	atCapacity := enabled && s.runningTaskCount(t.ID) >= limit
-	shouldQueue := enabled && (!ready || readyBacklog || atCapacity)
+	budgetBlocked := !s.competitionTaskEligible(t)
+	shouldQueue := budgetBlocked || (enabled && (!ready || readyBacklog || atCapacity))
 
 	// Install the execution barrier before reviving a terminal/paused task. Without
 	// this ordering, its already-running worker loops can claim the newly-opened
@@ -258,6 +281,8 @@ func (s *Server) admitTaskWhenScheduledWithGenerationChecked(t *Task, mode strin
 		if !wasQueued {
 			summary := fmt.Sprintf("已排队：达到并发上限 %d，等待空位后自动开始", limit)
 			switch {
+			case budgetBlocked:
+				summary = "已排队：等待比赛多目标预算调度授予有效租约"
 			case !ready:
 				summary = "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始"
 			case readyBacklog:
@@ -274,7 +299,7 @@ func (s *Server) admitTaskWhenScheduledWithGenerationChecked(t *Task, mode strin
 func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 	for _, task := range s.m.List() {
 		lifecycle := task.lifecycleSnapshot()
-		if task.ID != excludeID && lifecycle.Queued && !lifecycle.Paused && !isTerminalStatus(lifecycle.Status) && s.engine.ReadyFor(task) {
+		if task.ID != excludeID && lifecycle.Queued && !lifecycle.Paused && !isTerminalStatus(lifecycle.Status) && s.engine.ReadyFor(task) && s.competitionTaskEligible(task) {
 			return true
 		}
 	}
@@ -347,7 +372,7 @@ func (s *Server) reconcileConcurrency() {
 	queued := []queuedTask{}
 	for _, task := range s.m.List() {
 		lifecycle := task.lifecycleSnapshot()
-		if lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
+		if lifecycle.Queued && !isTerminalStatus(lifecycle.Status) && s.competitionTaskEligible(task) {
 			queued = append(queued, queuedTask{task: task, lifecycle: lifecycle})
 		}
 	}
@@ -385,7 +410,7 @@ func (s *Server) reconcileConcurrency() {
 		// Keep FIFO order, but do not consume a concurrency slot for a task
 		// whose explicit chain/global provider is unavailable. It will be retried
 		// after the user configures or resets its LLM chain.
-		if lifecycle.Paused || (enabled && !s.engine.ReadyFor(task)) {
+		if lifecycle.Paused || !s.competitionTaskEligible(task) || (enabled && !s.engine.ReadyFor(task)) {
 			continue
 		}
 		mode := lifecycle.QueueMode

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/competition"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/intercept/jev"
@@ -40,14 +41,16 @@ var BuildVersion = "dev"
 // Server exposes the ARTEX backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
-	scheduleMu sync.Mutex
-	m          *Manager
-	engine     *Engine
-	ctx        context.Context
-	dataDir    string
-	metricsMu  sync.Mutex
-	lastCPUUse uint64
-	lastCPUAt  time.Time
+	scheduleMu         sync.Mutex
+	m                  *Manager
+	engine             *Engine
+	ctx                context.Context
+	dataDir            string
+	competitionService *competition.Service
+	competitionErr     error
+	metricsMu          sync.Mutex
+	lastCPUUse         uint64
+	lastCPUAt          time.Time
 
 	skillDir  string // root directory for skill subdirectories
 	jwtKey    []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
@@ -181,6 +184,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1), credentialWake: make(chan struct{}, 1)}
+	s.competitionService, s.competitionErr = competition.Open(filepath.Join(dataDir, "competition"))
+	if s.competitionErr != nil {
+		log.Printf("[competition] disabled: %v", s.competitionErr)
+	}
 	m.SetTaskControlMutex(&s.concMu)
 	s.initSideQuestions()
 	if m.pg != nil {
@@ -1729,27 +1736,36 @@ func truncateReply(s string) string {
 }
 
 type createTaskReq struct {
-	Schedule             *scheduleRequest `json:"schedule,omitempty"`
-	Name                 string           `json:"name,omitempty"` // 可选任务名称;省略/空=未命名
-	CategoryID           *int64           `json:"category_id,omitempty"`
-	Description          string           `json:"description"`
-	Goal                 string           `json:"goal"`
-	LLMProfileID         *int64           `json:"llm_profile_id,omitempty"`  // 指定运行本任务的 LLM 配置;省略/null=用激活配置
-	LLMProfileIDs        []int64          `json:"llm_profile_ids,omitempty"` // 有序任务级配置链;第一项初始生效
-	SourceTaskIDs        []string         `json:"source_task_ids,omitempty"` // 仅直接、只读继承的来源任务
-	CompanyIDs           []int64          `json:"company_ids,omitempty"`     // 关联企业范围并快照关联当前企业资产;不复制资产或强制生成意图
-	NoResultSeconds      int              `json:"no_result_seconds"`
-	NoResultMinFindings  int              `json:"no_result_min_findings"`
-	NoResultMinSeverity  string           `json:"no_result_min_severity"`
-	TimeoutSeconds       int              `json:"timeout_seconds"`             // 任务级超时(秒);0/省略=不限时
-	PlanHeartbeatSeconds int              `json:"plan_heartbeat_seconds"`      // planner 心跳触发间隔(秒);0/省略=默认600(10min);下限=默认=600,低于自动抬到600
-	SeedFirstIntent      *bool            `json:"seed_first_intent,omitempty"` // 创建时直接下发一条种子意图(内容=描述+目标),让 worker 免等首轮 planner 直接开跑;省略/null=默认关闭,走标准先规划再执行。显式传 true 才开(CTF 常一 work 解决时可省掉开跑前的 planner 轮)。
-	ShareGlobalAssets    bool             `json:"share_global_assets"`
-	CoverageEnabled      *bool            `json:"coverage_enabled,omitempty"` // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
-	Remark               string           `json:"remark,omitempty"`           // 任务备注(最多2000字);空=无
-	WorkerCount          int              `json:"worker_count,omitempty"`     // 本任务 Worker 数;0/省略=用全局默认;上限50
+	Schedule             *scheduleRequest    `json:"schedule,omitempty"`
+	Name                 string              `json:"name,omitempty"` // 可选任务名称;省略/空=未命名
+	CategoryID           *int64              `json:"category_id,omitempty"`
+	Description          string              `json:"description"`
+	Goal                 string              `json:"goal"`
+	LLMProfileID         *int64              `json:"llm_profile_id,omitempty"`  // 指定运行本任务的 LLM 配置;省略/null=用激活配置
+	LLMProfileIDs        []int64             `json:"llm_profile_ids,omitempty"` // 有序任务级配置链;第一项初始生效
+	SourceTaskIDs        []string            `json:"source_task_ids,omitempty"` // 仅直接、只读继承的来源任务
+	CompanyIDs           []int64             `json:"company_ids,omitempty"`     // 关联企业范围并快照关联当前企业资产;不复制资产或强制生成意图
+	NoResultSeconds      int                 `json:"no_result_seconds"`
+	NoResultMinFindings  int                 `json:"no_result_min_findings"`
+	NoResultMinSeverity  string              `json:"no_result_min_severity"`
+	TimeoutSeconds       int                 `json:"timeout_seconds"`             // 任务级超时(秒);0/省略=不限时
+	PlanHeartbeatSeconds int                 `json:"plan_heartbeat_seconds"`      // planner 心跳触发间隔(秒);0/省略=默认600(10min);下限=默认=600,低于自动抬到600
+	SeedFirstIntent      *bool               `json:"seed_first_intent,omitempty"` // 创建时直接下发一条种子意图(内容=描述+目标),让 worker 免等首轮 planner 直接开跑;省略/null=默认关闭,走标准先规划再执行。显式传 true 才开(CTF 常一 work 解决时可省掉开跑前的 planner 轮)。
+	ShareGlobalAssets    bool                `json:"share_global_assets"`
+	CoverageEnabled      *bool               `json:"coverage_enabled,omitempty"` // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
+	Remark               string              `json:"remark,omitempty"`           // 任务备注(最多2000字);空=无
+	WorkerCount          int                 `json:"worker_count,omitempty"`     // 本任务 Worker 数;0/省略=用全局默认;上限50
+	Mode                 string              `json:"mode,omitempty"`             // standard(默认) | competition
+	Competition          *competitionTaskReq `json:"competition,omitempty"`
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
+}
+
+type competitionTaskReq struct {
+	MatchID       string `json:"match_id"`
+	TargetID      string `json:"target_id"`
+	BudgetCredits int64  `json:"budget_credits"`
+	Priority      int    `json:"priority,omitempty"`
 }
 
 // taskCreateError is a rejected task creation: an HTTP-style status plus a
@@ -1836,6 +1852,41 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 	if req.WorkerCount > db.MaxTaskWorkerCount {
 		return nil, &taskCreateError{400, fmt.Sprintf("Worker 运行数量最多 %d", db.MaxTaskWorkerCount)}
 	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "standard"
+	}
+	if mode != "standard" && mode != "competition" {
+		return nil, &taskCreateError{400, "任务模式必须是 standard 或 competition"}
+	}
+	if mode == "standard" && req.Competition != nil {
+		return nil, &taskCreateError{400, "standard 模式不能携带 competition 配置"}
+	}
+	var competitionWork *competition.WorkItem
+	if mode == "competition" {
+		if req.Competition == nil || strings.TrimSpace(req.Competition.MatchID) == "" || strings.TrimSpace(req.Competition.TargetID) == "" || req.Competition.BudgetCredits <= 0 {
+			return nil, &taskCreateError{400, "competition 模式需要 match_id、target_id 和正数 budget_credits"}
+		}
+		if schedule != nil {
+			return nil, &taskCreateError{400, "competition 模式由比赛预算调度，不能同时配置计划任务"}
+		}
+		if s.competitionService == nil {
+			return nil, &taskCreateError{503, "比赛服务不可用"}
+		}
+		work, workErr := s.competitionService.EnqueueWork(strings.TrimSpace(req.Competition.MatchID), competition.WorkInput{
+			TargetID: strings.TrimSpace(req.Competition.TargetID), Kind: "artex-task",
+			Cost: req.Competition.BudgetCredits, Priority: req.Competition.Priority,
+			Payload: map[string]any{"name": strings.TrimSpace(req.Name), "description": req.Description, "goal": req.Goal},
+		})
+		if workErr != nil {
+			var serviceErr *competition.ServiceError
+			if errors.As(workErr, &serviceErr) {
+				return nil, &taskCreateError{serviceErr.Status, serviceErr.Message}
+			}
+			return nil, &taskCreateError{500, workErr.Error()}
+		}
+		competitionWork = &work
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Schedule: schedule,
 		Name:     strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
@@ -1847,8 +1898,36 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 		Remark:            remark,
 		WorkerCount:       req.WorkerCount,
 		InterceptRules:    interceptRules,
+		Mode:              mode,
+		CompetitionMatchID: func() string {
+			if req.Competition != nil {
+				return strings.TrimSpace(req.Competition.MatchID)
+			}
+			return ""
+		}(),
+		CompetitionTargetID: func() string {
+			if req.Competition != nil {
+				return strings.TrimSpace(req.Competition.TargetID)
+			}
+			return ""
+		}(),
+		CompetitionBudgetCredits: func() int64 {
+			if req.Competition != nil {
+				return req.Competition.BudgetCredits
+			}
+			return 0
+		}(),
+		CompetitionWorkID: func() string {
+			if competitionWork != nil {
+				return competitionWork.ID
+			}
+			return ""
+		}(),
 	})
 	if err != nil {
+		if competitionWork != nil {
+			_ = s.competitionService.CancelWork(strings.TrimSpace(req.Competition.MatchID), competitionWork.ID, "ARTEX task creation failed")
+		}
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
 			return nil, &taskCreateError{400, "任务分类不存在或无效"}
 		}
@@ -1860,7 +1939,12 @@ func (s *Server) createTaskFromRequest(req createTaskReq) (*Task, *taskCreateErr
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", t.ID, req.Description, req.Goal)
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。
 	// launchTask 内部异步,不阻塞 UI —— 目标分解在后台可见地进行。
-	if schedule == nil || schedule.StartImmediately {
+	if mode == "competition" {
+		if err := s.queueCompetitionTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent); err != nil {
+			_ = s.competitionService.CancelWork(t.CompetitionMatchID, t.CompetitionWorkID, "ARTEX task queue failed")
+			return nil, &taskCreateError{500, err.Error()}
+		}
+	} else if schedule == nil || schedule.StartImmediately {
 		s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
 	} else {
 		s.engine.Pause(t.ID, agent.AbortPausedBySchedule)

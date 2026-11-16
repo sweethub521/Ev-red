@@ -69,6 +69,81 @@ export interface Task {
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   share_global_assets?: boolean; // opt-in global asset visibility; default false
   coverage_enabled?: boolean; // 资产覆盖度功能开关(创建时定,默认开)；false=不计算/不展示覆盖度
+  mode?: "standard" | "competition";
+  competition_match_id?: string;
+  competition_target_id?: string;
+  competition_budget_credits?: number;
+  competition_work_id?: string;
+  competition_lease_id?: string;
+}
+
+export interface CompetitionTarget {
+  id: string;
+  name: string;
+  scope?: string[];
+  weight: number;
+  credit_limit: number;
+  max_concurrent: number;
+}
+
+export interface CompetitionMatch {
+  id: string;
+  name: string;
+  state: "draft" | "running" | "finished";
+  starts_at?: string;
+  ends_at?: string;
+  rules: { require_evidence_for_flag: boolean };
+  budget: { total_credits: number; max_concurrent: number; default_lease_ttl_seconds: number };
+  targets: CompetitionTarget[];
+  created_at: string;
+  updated_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface CompetitionBudgetTarget {
+  target_id: string;
+  limit: number;
+  used: number;
+  reserved: number;
+  remaining: number;
+  active_leases: number;
+  max_concurrent: number;
+  scheduling_weight: number;
+}
+
+export interface CompetitionBudget {
+  limit: number;
+  used: number;
+  reserved: number;
+  remaining: number;
+  active_leases: number;
+  max_concurrent: number;
+  targets: CompetitionBudgetTarget[];
+}
+
+export interface CompetitionLease {
+  id: string;
+  work_id: string;
+  target_id: string;
+  reserved_credits: number;
+  leased_at: string;
+  expires_at: string;
+  state: string;
+  actual_cost?: number;
+}
+
+export interface CompetitionCreateRequest {
+  match: Omit<CompetitionMatch, "state" | "created_at" | "updated_at" | "started_at" | "finished_at">;
+  flags: Array<{
+    id: string;
+    target_id: string;
+    challenge_id: string;
+    value: string;
+    points: number;
+    valid_from?: string;
+    valid_until?: string;
+  }>;
 }
 
 export interface TaskCategory {

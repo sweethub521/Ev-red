@@ -532,6 +532,13 @@ CREATE TABLE IF NOT EXISTS tasks (
     plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300,
     coverage_enabled BOOLEAN NOT NULL DEFAULT true,
     worker_count   INTEGER NOT NULL DEFAULT 0, -- 0=用全局默认 workers
+    mode           TEXT NOT NULL DEFAULT 'standard'
+                     CHECK (mode IN ('standard','competition')),
+    competition_match_id TEXT NOT NULL DEFAULT '',
+    competition_target_id TEXT NOT NULL DEFAULT '',
+    competition_budget_credits BIGINT NOT NULL DEFAULT 0,
+    competition_work_id TEXT NOT NULL DEFAULT '',
+    competition_lease_id TEXT NOT NULL DEFAULT '',
     pinned_at      TIMESTAMPTZ,
     first_run_at   TIMESTAMPTZ,
     deadline_at    TIMESTAMPTZ,
@@ -567,6 +574,17 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS coverage_enabled BOOLEAN NOT NULL DEF
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS share_global_assets BOOLEAN NOT NULL DEFAULT false;
 -- 任务级 Worker 运行数量;0=用全局默认(settings.workers)。补旧库。
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS worker_count INTEGER NOT NULL DEFAULT 0;
+-- Ev-red native competition binding. A competition task remains in ARTEX's
+-- persistent admission queue until its work item owns an active budget lease.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'standard';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS competition_match_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS competition_target_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS competition_budget_credits BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS competition_work_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS competition_lease_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_tasks_competition_work
+    ON tasks(competition_match_id, competition_work_id)
+    WHERE mode='competition' AND deleted_at IS NULL;
 -- queued_at makes admission FIFO reflect the actual enqueue order rather than the
 -- task creation order. queue_mode distinguishes first bootstrap from resuming an
 -- exploration that already owns goals/history.
