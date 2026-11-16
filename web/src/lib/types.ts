@@ -133,6 +133,21 @@ export interface CompetitionLease {
   actual_cost?: number;
 }
 
+export interface CompetitionFlagResult {
+  submission_id: string;
+  target_id: string;
+  challenge_id: string;
+  status: string;
+  accepted: boolean;
+  duplicate: boolean;
+  awarded_points: number;
+  target_score: number;
+  fingerprint: string;
+  receipt: string;
+  submitted_at: string;
+  evidence_needed?: boolean;
+}
+
 export interface CompetitionCreateRequest {
   match: Omit<CompetitionMatch, "state" | "created_at" | "updated_at" | "started_at" | "finished_at">;
   flags: Array<{
