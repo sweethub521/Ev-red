@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { CompetitionBudget, CompetitionCreateRequest, CompetitionMatch } from "@/lib/types";
+import type { CompetitionBudget, CompetitionCreateRequest, CompetitionFlagResult, CompetitionMatch } from "@/lib/types";
 
 const exampleRequest = JSON.stringify(
   {
@@ -70,6 +70,8 @@ export default function CompetitionPage() {
   const [draft, setDraft] = React.useState(exampleRequest);
   const [busy, setBusy] = React.useState(false);
   const [task, setTask] = React.useState({ description: "", goal: "", targetID: "", credits: "100", priority: "0" });
+  const [flagDraft, setFlagDraft] = React.useState({ targetID: "", challengeID: "score-board", value: "" });
+  const [flagResult, setFlagResult] = React.useState<CompetitionFlagResult | null>(null);
 
   const selected = matches.find((match) => match.id === selectedID) ?? null;
 
@@ -107,6 +109,13 @@ export default function CompetitionPage() {
         ? current.targetID
         : (selected.targets[0]?.id ?? ""),
     }));
+    setFlagDraft((current) => ({
+      ...current,
+      targetID: selected.targets.some((target) => target.id === current.targetID)
+        ? current.targetID
+        : (selected.targets[0]?.id ?? ""),
+    }));
+    setFlagResult(null);
   }, [selected]);
 
   async function run(action: () => Promise<unknown>, success: string) {
@@ -161,6 +170,31 @@ export default function CompetitionPage() {
         }),
       "ARTEX 比赛任务已创建并进入预算队列",
     );
+  }
+
+  async function submitFlag() {
+    if (!selected || selected.state !== "running") return;
+    if (!flagDraft.targetID || !flagDraft.challengeID.trim() || !flagDraft.value.trim()) {
+      toast.error("请填写目标、Challenge ID 和 Flag");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api.submitCompetitionFlag(selected.id, {
+        targetId: flagDraft.targetID,
+        challengeId: flagDraft.challengeID.trim(),
+        flag: flagDraft.value.trim(),
+      });
+      setFlagResult(result);
+      setFlagDraft((current) => ({ ...current, value: "" }));
+      if (result.accepted) toast.success(`Flag 已可信校验，获得 ${result.awarded_points} 分`);
+      else if (result.evidence_needed) toast.warning("Flag 匹配，但需要完整攻击路径证据后才计分");
+      else toast.error("Flag 未通过校验");
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function exportResults(format: "json" | "jsonl" | "sarif") {
@@ -257,6 +291,26 @@ export default function CompetitionPage() {
                 <div className="grid gap-2"><Label>优先级</Label><Input inputMode="numeric" value={task.priority} onChange={(event) => setTask({ ...task, priority: event.target.value })} /></div>
               </div>
               <Button onClick={createCompetitionTask} disabled={busy || selected?.state !== "running"}>创建并排队</Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2"><Trophy className="size-4" />提交并校验 Flag</CardTitle>
+              <CardDescription>明文只随本次请求发送；服务端匹配 HMAC 摘要并返回带签名的校验回执。</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4">
+              <div className="grid gap-2"><Label>目标</Label><select className="h-10 rounded-md border bg-background px-3 text-sm" value={flagDraft.targetID} onChange={(event) => setFlagDraft({ ...flagDraft, targetID: event.target.value })}>{selected?.targets.map((target) => <option key={target.id} value={target.id}>{target.name} · {target.id}</option>)}</select></div>
+              <div className="grid gap-2"><Label>Challenge ID</Label><Input value={flagDraft.challengeID} onChange={(event) => setFlagDraft({ ...flagDraft, challengeID: event.target.value })} placeholder="score-board" /></div>
+              <div className="grid gap-2"><Label>Flag</Label><Input type="password" autoComplete="off" value={flagDraft.value} onChange={(event) => setFlagDraft({ ...flagDraft, value: event.target.value })} placeholder="粘贴靶场解题通知中的 Flag" /></div>
+              <Button onClick={submitFlag} disabled={busy || selected?.state !== "running"}>提交可信校验</Button>
+              {flagResult ? (
+                <div className="rounded-lg border p-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2"><Badge className={flagResult.accepted ? "bg-emerald-600 text-white" : "bg-red-600 text-white"}>{flagResult.status}</Badge><span>得分 {flagResult.awarded_points}</span><span>目标总分 {flagResult.target_score}</span></div>
+                  <div className="mt-2 break-all text-muted-foreground text-xs">指纹 {flagResult.fingerprint}</div>
+                  <div className="mt-1 break-all text-muted-foreground text-xs">签名回执 {flagResult.receipt}</div>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
         </div>
