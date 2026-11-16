@@ -70,7 +70,7 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("ARTEX", password);
+      const { token } = await api.login("Ev-red Operator", password);
       auth.setToken(token);
       window.location.replace("/dashboard");
     } catch {
