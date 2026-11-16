@@ -27,6 +27,7 @@ import type {
   Conversation,
   CompetitionBudget,
   CompetitionCreateRequest,
+  CompetitionFlagResult,
   CompetitionLease,
   CompetitionMatch,
   ConvTokenSummary,
@@ -497,6 +498,12 @@ export const api = {
     post<CompetitionMatch>(`/competition/matches/${encodeURIComponent(id)}/finish`, {}),
   competitionBudget: (id: string) =>
     get<CompetitionBudget>(`/competition/matches/${encodeURIComponent(id)}/budget`),
+  submitCompetitionFlag: (id: string, input: { targetId: string; challengeId: string; flag: string }) =>
+    post<CompetitionFlagResult>(`/competition/matches/${encodeURIComponent(id)}/flags`, {
+      target_id: input.targetId,
+      challenge_id: input.challengeId,
+      flag: input.flag,
+    }),
   nextCompetitionLease: (id: string, ttlSeconds = 0) =>
     post<CompetitionLease | undefined>(`/competition/matches/${encodeURIComponent(id)}/scheduler/next`, {
       ttl_seconds: ttlSeconds,
