@@ -381,13 +381,17 @@ function ProfileSheet({
   }, [open, profile]);
 
   const profileId = profile ? Number(profile.id) : undefined;
+  // Password managers sometimes inject a display-only mask such as
+  // "****1234" into password fields. Never let that override the real key
+  // stored server-side; an empty value makes the API fall back to profile_id.
+  const requestApiKey = /^(?:\*|•){4,}/.test(apiKey.trim()) ? "" : apiKey;
 
   async function loadModels() {
     if (loadingModels) return;
     setLoadingModels(true);
     setModels([]);
     try {
-      const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
+      const r = await api.fetchLLMModels(format, baseUrl, requestApiKey, proxy, profileId);
       if (r.ok && r.models && r.models.length > 0) {
         setModels(r.models);
         setModelsOpen(true);
@@ -412,7 +416,7 @@ function ProfileSheet({
         format,
         model,
         baseUrl,
-        apiKey,
+        requestApiKey,
         proxy,
         toStore(thinkingType),
         toStore(effort),
@@ -448,7 +452,7 @@ function ProfileSheet({
         model: model.trim(),
         base_url: baseUrl.trim(),
         proxy: proxy.trim(),
-        api_key: apiKey,
+        api_key: requestApiKey,
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
@@ -624,6 +628,7 @@ function ProfileSheet({
             <Input
               id="p-api-key"
               type="password"
+              autoComplete="new-password"
               placeholder={keyHint ? ui("screen.d717c6180a8bd7", { v0: keyHint }) : "sk-…"}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
