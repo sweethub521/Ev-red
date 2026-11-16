@@ -1,0 +1,10 @@
+diff --git a/server/server.go b/server/server.go
+--- a/server/server.go
++++ b/server/server.go
+@@
+ func (s *Server) Handler() http.Handler {
+ 	mux := http.NewServeMux()
+ 	s.registerSideRoutes(mux)
++	s.registerCompetitionRoutes(mux)
+ 
+ 	// Auth routes — exempt from JWT check (handled in requireAuth)

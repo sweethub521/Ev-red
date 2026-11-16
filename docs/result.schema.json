@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ev-red.local/schemas/results-v1.json",
+  "title": "Ev-red competition result bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "signing_public_key",
+    "match",
+    "targets",
+    "flags",
+    "evidence",
+    "work",
+    "leases",
+    "budget",
+    "audit"
+  ],
+  "properties": {
+    "schema": {"const": "ev-red.results/v1"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "signing_public_key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "match": {"$ref": "#/$defs/match"},
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "score", "budget"],
+        "properties": {
+          "target": {"type": "object"},
+          "score": {"type": "integer", "minimum": 0},
+          "budget": {"$ref": "#/$defs/targetBudget"}
+        }
+      }
+    },
+    "flags": {"type": "array", "items": {"$ref": "#/$defs/flag"}},
+    "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+    "work": {"type": "array", "items": {"type": "object"}},
+    "leases": {"type": "array", "items": {"type": "object"}},
+    "budget": {"$ref": "#/$defs/budget"},
+    "audit": {"type": "array", "items": {"$ref": "#/$defs/audit"}}
+  },
+  "$defs": {
+    "match": {
+      "type": "object",
+      "required": ["id", "name", "state", "budget", "targets", "created_at", "updated_at"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "state": {"enum": ["draft", "running", "finished"]},
+        "budget": {"type": "object"},
+        "targets": {"type": "array", "items": {"type": "object"}},
+        "created_at": {"type": "string", "format": "date-time"},
+        "updated_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "flag": {
+      "type": "object",
+      "required": ["submission_id", "target_id", "challenge_id", "status", "accepted", "duplicate", "awarded_points", "target_score", "fingerprint", "receipt", "submitted_at"],
+      "properties": {
+        "submission_id": {"type": "string"},
+        "target_id": {"type": "string"},
+        "challenge_id": {"type": "string"},
+        "status": {"enum": ["accepted", "accepted_pending_evidence", "duplicate"]},
+        "accepted": {"const": true},
+        "duplicate": {"type": "boolean"},
+        "awarded_points": {"type": "integer", "minimum": 0},
+        "target_score": {"type": "integer", "minimum": 0},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "receipt": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+        "submitted_at": {"type": "string", "format": "date-time"},
+        "evidence_needed": {"type": "boolean"}
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "required": ["uri", "sha256"],
+      "properties": {
+        "uri": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "media_type": {"type": "string"},
+        "size": {"type": "integer", "minimum": 0}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["id", "target_id", "from_asset", "to_asset", "technique", "summary", "observed_at", "recorded_at", "artifacts", "digest", "signature"],
+      "properties": {
+        "id": {"type": "string"},
+        "target_id": {"type": "string"},
+        "parent_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "from_asset": {"type": "string"},
+        "to_asset": {"type": "string"},
+        "technique": {"type": "string"},
+        "summary": {"type": "string"},
+        "outcome": {"enum": ["", "access", "objective", "flag"]},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "recorded_at": {"type": "string", "format": "date-time"},
+        "artifacts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/artifact"}},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "signature": {"type": "string", "pattern": "^[0-9a-f]{128}$"}
+      }
+    },
+    "targetBudget": {
+      "type": "object",
+      "required": ["target_id", "limit", "used", "reserved", "remaining", "active_leases", "max_concurrent", "scheduling_weight"],
+      "properties": {
+        "target_id": {"type": "string"},
+        "limit": {"type": "integer", "minimum": 0},
+        "used": {"type": "integer", "minimum": 0},
+        "reserved": {"type": "integer", "minimum": 0},
+        "remaining": {"type": "integer", "minimum": 0},
+        "active_leases": {"type": "integer", "minimum": 0},
+        "max_concurrent": {"type": "integer", "minimum": 1},
+        "scheduling_weight": {"type": "integer", "minimum": 1}
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": ["limit", "used", "reserved", "remaining", "active_leases", "max_concurrent", "targets"],
+      "properties": {
+        "limit": {"type": "integer", "minimum": 0},
+        "used": {"type": "integer", "minimum": 0},
+        "reserved": {"type": "integer", "minimum": 0},
+        "remaining": {"type": "integer", "minimum": 0},
+        "active_leases": {"type": "integer", "minimum": 0},
+        "max_concurrent": {"type": "integer", "minimum": 1},
+        "targets": {"type": "array", "items": {"$ref": "#/$defs/targetBudget"}}
+      }
+    },
+    "audit": {
+      "type": "object",
+      "required": ["sequence", "at", "kind", "payload_hash", "hash", "signature"],
+      "properties": {
+        "sequence": {"type": "integer", "minimum": 1},
+        "at": {"type": "string", "format": "date-time"},
+        "kind": {"type": "string"},
+        "subject_id": {"type": "string"},
+        "payload_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "previous": {"type": "string", "pattern": "^$|^[0-9a-f]{64}$"},
+        "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "signature": {"type": "string", "pattern": "^[0-9a-f]{128}$"}
+      }
+    }
+  }
+}
