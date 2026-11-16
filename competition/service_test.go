@@ -221,7 +221,7 @@ func TestExpiredLeaseIsRequeued(t *testing.T) {
 }
 
 func TestLeaseGateAndRelease(t *testing.T) {
-	service, _ := newTestService(t, false)
+	service, clock := newTestService(t, false)
 	work, err := service.EnqueueWork("finals-2026", WorkInput{TargetID: "alpha", Kind: "artex-task", Cost: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +232,12 @@ func TestLeaseGateAndRelease(t *testing.T) {
 	}
 	if !service.ActiveLease("finals-2026", lease.ID, work.ID) {
 		t.Fatal("active lease did not open native task gate")
+	}
+	before := lease.ExpiresAt
+	*clock = clock.Add(5 * time.Second)
+	renewed, err := service.RenewLease("finals-2026", lease.ID, RenewLeaseRequest{TTLSeconds: 60})
+	if err != nil || !renewed.ExpiresAt.After(before) {
+		t.Fatalf("lease renewal failed: %#v %v", renewed, err)
 	}
 	if err := service.ReleaseLease("finals-2026", lease.ID, "admission failed"); err != nil {
 		t.Fatal(err)

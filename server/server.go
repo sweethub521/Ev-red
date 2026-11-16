@@ -41,16 +41,18 @@ var BuildVersion = "dev"
 // Server exposes the ARTEX backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
-	scheduleMu         sync.Mutex
-	m                  *Manager
-	engine             *Engine
-	ctx                context.Context
-	dataDir            string
-	competitionService *competition.Service
-	competitionErr     error
-	metricsMu          sync.Mutex
-	lastCPUUse         uint64
-	lastCPUAt          time.Time
+	scheduleMu               sync.Mutex
+	m                        *Manager
+	engine                   *Engine
+	ctx                      context.Context
+	dataDir                  string
+	competitionService       *competition.Service
+	competitionErr           error
+	competitionLeaseMu       sync.Mutex
+	competitionLeaseMonitors map[string]struct{}
+	metricsMu                sync.Mutex
+	lastCPUUse               uint64
+	lastCPUAt                time.Time
 
 	skillDir  string // root directory for skill subdirectories
 	jwtKey    []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
@@ -183,7 +185,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{}, proxyPoolWake: make(chan struct{}, 1), proxyPoolProbeSem: make(chan struct{}, proxyPoolMaxProbeConcurrency),
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
-		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1), credentialWake: make(chan struct{}, 1)}
+		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1), credentialWake: make(chan struct{}, 1),
+		competitionLeaseMonitors: map[string]struct{}{}}
 	s.competitionService, s.competitionErr = competition.Open(filepath.Join(dataDir, "competition"))
 	if s.competitionErr != nil {
 		log.Printf("[competition] disabled: %v", s.competitionErr)
@@ -310,6 +313,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
 	s.restoreTaskRuntimes()
+	s.restoreCompetitionLeaseMonitors()
 	s.ensureProxySupervisor()
 	s.proxyPoolWG.Add(1)
 	go func() { defer s.proxyPoolWG.Done(); s.runProxyPoolSupervisor(s.ctx) }()

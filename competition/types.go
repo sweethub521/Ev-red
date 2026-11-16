@@ -166,6 +166,10 @@ type LeaseRequest struct {
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
 }
 
+type RenewLeaseRequest struct {
+	TTLSeconds int `json:"ttl_seconds"`
+}
+
 type CompleteLeaseRequest struct {
 	ActualCost int64  `json:"actual_cost"`
 	Success    bool   `json:"success"`
@@ -173,14 +177,14 @@ type CompleteLeaseRequest struct {
 }
 
 type TargetBudgetView struct {
-	TargetID       string `json:"target_id"`
-	Limit          int64  `json:"limit"`
-	Used           int64  `json:"used"`
-	Reserved       int64  `json:"reserved"`
-	Remaining      int64  `json:"remaining"`
-	ActiveLeases   int    `json:"active_leases"`
-	MaxConcurrent  int    `json:"max_concurrent"`
-	SchedulingWeight int64 `json:"scheduling_weight"`
+	TargetID         string `json:"target_id"`
+	Limit            int64  `json:"limit"`
+	Used             int64  `json:"used"`
+	Reserved         int64  `json:"reserved"`
+	Remaining        int64  `json:"remaining"`
+	ActiveLeases     int    `json:"active_leases"`
+	MaxConcurrent    int    `json:"max_concurrent"`
+	SchedulingWeight int64  `json:"scheduling_weight"`
 }
 
 type BudgetView struct {
@@ -205,23 +209,23 @@ type AuditEvent struct {
 }
 
 type CapturedFlag struct {
-	SubmissionID  string    `json:"submission_id"`
-	TargetID      string    `json:"target_id"`
-	ChallengeID   string    `json:"challenge_id"`
-	Status        string    `json:"status"`
-	Accepted      bool      `json:"accepted"`
-	Duplicate     bool      `json:"duplicate"`
-	AwardedPoints int64     `json:"awarded_points"`
-	TargetScore   int64     `json:"target_score"`
-	Fingerprint   string    `json:"fingerprint"`
-	Receipt       string    `json:"receipt"`
-	SubmittedAt   time.Time `json:"submitted_at"`
-	EvidenceNeeded bool     `json:"evidence_needed,omitempty"`
+	SubmissionID   string    `json:"submission_id"`
+	TargetID       string    `json:"target_id"`
+	ChallengeID    string    `json:"challenge_id"`
+	Status         string    `json:"status"`
+	Accepted       bool      `json:"accepted"`
+	Duplicate      bool      `json:"duplicate"`
+	AwardedPoints  int64     `json:"awarded_points"`
+	TargetScore    int64     `json:"target_score"`
+	Fingerprint    string    `json:"fingerprint"`
+	Receipt        string    `json:"receipt"`
+	SubmittedAt    time.Time `json:"submitted_at"`
+	EvidenceNeeded bool      `json:"evidence_needed,omitempty"`
 }
 
 type TargetResult struct {
-	Target TargetSpec `json:"target"`
-	Score  int64      `json:"score"`
+	Target TargetSpec       `json:"target"`
+	Score  int64            `json:"score"`
 	Budget TargetBudgetView `json:"budget"`
 }
 
@@ -229,12 +233,12 @@ type ExportBundle struct {
 	Schema           string         `json:"schema"`
 	GeneratedAt      time.Time      `json:"generated_at"`
 	SigningPublicKey string         `json:"signing_public_key"`
-	Match       Match          `json:"match"`
-	Targets     []TargetResult `json:"targets"`
-	Flags       []CapturedFlag `json:"flags"`
-	Evidence    []EvidenceStep `json:"evidence"`
-	Work        []WorkItem     `json:"work"`
-	Leases      []Lease        `json:"leases"`
-	Budget      BudgetView     `json:"budget"`
-	Audit       []AuditEvent   `json:"audit"`
+	Match            Match          `json:"match"`
+	Targets          []TargetResult `json:"targets"`
+	Flags            []CapturedFlag `json:"flags"`
+	Evidence         []EvidenceStep `json:"evidence"`
+	Work             []WorkItem     `json:"work"`
+	Leases           []Lease        `json:"leases"`
+	Budget           BudgetView     `json:"budget"`
+	Audit            []AuditEvent   `json:"audit"`
 }

@@ -113,13 +113,14 @@ Flag 明文只在该请求中出现。服务端仅保存带比赛、目标和题
    ```
 
 2. `POST /api/competition/matches/{id}/scheduler/next` 获取租约，可传 `{"ttl_seconds":120}`。
-3. `POST /api/competition/matches/{id}/leases/{leaseID}/complete` 结算：
+3. `POST /api/competition/matches/{id}/leases/{leaseID}/renew` 使用 `{"ttl_seconds":120}` 续期。
+4. `POST /api/competition/matches/{id}/leases/{leaseID}/complete` 结算：
 
    ```json
    {"actual_cost":18,"success":true,"note":"completed by worker-2"}
    ```
 
-调度器按 `已用+已预留 / weight` 选择服务最少的目标，再按目标内优先级和入队时间选择工作。总预算、目标预算、总并发和目标并发均为硬限制。实际成本不得超过租约预留；超时租约会释放预留并将工作重新入队。
+调度器按 `已用+已预留 / weight` 选择服务最少的目标，再按目标内优先级和入队时间选择工作。总预算、目标预算、总并发和目标并发均为硬限制。实际成本不得超过租约预留；超时租约会释放预留并将工作重新入队。原生 ARTEX 比赛任务会自动续租，服务重启后恢复心跳；任务进入终态时以预留值做保守结算，避免长任务被重复调度或低估资源消耗。
 
 预算快照：`GET /api/competition/matches/{id}/budget`。
 

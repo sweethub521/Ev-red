@@ -2,7 +2,9 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"net/http"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/competition"
@@ -66,6 +68,7 @@ func (s *Server) admitCompetitionLease(matchID string, lease competition.Lease) 
 		summary += "；等待 ARTEX 运行并发槽"
 	}
 	s.engine.emitActivity(task, db.Activity{Worker: "system", Kind: "text", Summary: summary})
+	go s.maintainCompetitionLease(task, lease)
 	return nil
 }
 
@@ -75,6 +78,83 @@ func (s *Server) recordCompetitionLeaseCompletion(matchID string, lease competit
 			Summary: fmt.Sprintf("比赛租约 %s 已结算：%d credits（%s）", lease.ID, lease.ActualCost, lease.State)})
 		if lease.State == "failed" {
 			s.engine.Pause(task.ID, agent.Causef("competition_lease_failed", "比赛预算租约失败", "租约已失败结算，任务停止继续领取工作"))
+		}
+	}
+}
+
+func (s *Server) restoreCompetitionLeaseMonitors() {
+	if s.competitionService == nil {
+		return
+	}
+	for _, task := range s.m.List() {
+		if task.Mode != "competition" {
+			continue
+		}
+		leaseID := task.lifecycleSnapshot().CompetitionLeaseID
+		if lease, ok := s.competitionService.ActiveLeaseDetails(task.CompetitionMatchID, leaseID, task.CompetitionWorkID); ok {
+			go s.maintainCompetitionLease(task, lease)
+		}
+	}
+}
+
+// maintainCompetitionLease keeps a native task's reservation alive while it is
+// queued/running and conservatively charges the full reservation at terminal
+// state. This prevents a long ARTEX run from being re-leased as duplicate work.
+func (s *Server) maintainCompetitionLease(task *Task, lease competition.Lease) {
+	s.competitionLeaseMu.Lock()
+	if _, exists := s.competitionLeaseMonitors[lease.ID]; exists {
+		s.competitionLeaseMu.Unlock()
+		return
+	}
+	s.competitionLeaseMonitors[lease.ID] = struct{}{}
+	s.competitionLeaseMu.Unlock()
+	defer func() {
+		s.competitionLeaseMu.Lock()
+		delete(s.competitionLeaseMonitors, lease.ID)
+		s.competitionLeaseMu.Unlock()
+	}()
+
+	ttl := lease.ExpiresAt.Sub(lease.LeasedAt)
+	if ttl < time.Second {
+		ttl = time.Second
+	}
+	if ttl > 24*time.Hour {
+		ttl = 24 * time.Hour
+	}
+	interval := ttl / 3
+	if interval < time.Second {
+		interval = time.Second
+	}
+	if interval > 30*time.Second {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			status := task.lifecycleSnapshot().Status
+			if isTerminalStatus(status) {
+				_, err := s.competitionService.CompleteLease(task.CompetitionMatchID, lease.ID, competition.CompleteLeaseRequest{
+					ActualCost: lease.ReservedCredits, Success: status == "done", Note: "settled from ARTEX terminal task status",
+				})
+				if err != nil {
+					log.Printf("[competition] task %s settle lease %s: %v", task.ID, lease.ID, err)
+				}
+				return
+			}
+			seconds := int(ttl / time.Second)
+			if seconds < 1 {
+				seconds = 1
+			}
+			if _, err := s.competitionService.RenewLease(task.CompetitionMatchID, lease.ID, competition.RenewLeaseRequest{TTLSeconds: seconds}); err != nil {
+				log.Printf("[competition] task %s lost lease %s: %v", task.ID, lease.ID, err)
+				s.engine.Pause(task.ID, agent.Causef("competition_lease_lost", "比赛预算租约失效", "租约续期失败，任务已停止继续领取工作"))
+				_ = s.m.ApplyTaskPauseOriginReason(task.ID, "competition_lease_lost", false)
+				return
+			}
 		}
 	}
 }

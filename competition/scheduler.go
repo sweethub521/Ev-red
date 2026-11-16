@@ -287,25 +287,70 @@ func (s *Service) NextLease(matchID string, request LeaseRequest) (*Lease, error
 // ActiveLease verifies that a persisted ARTEX binding still owns the lease it
 // was admitted with. Expired leases are requeued before the answer is returned.
 func (s *Service) ActiveLease(matchID, leaseID, workID string) bool {
+	_, ok := s.ActiveLeaseDetails(matchID, leaseID, workID)
+	return ok
+}
+
+// ActiveLeaseDetails returns a copy suitable for restoring native heartbeat
+// monitors after an ARTEX restart.
+func (s *Service) ActiveLeaseDetails(matchID, leaseID, workID string) (Lease, bool) {
 	if matchID == "" || leaseID == "" || workID == "" {
-		return false
+		return Lease{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec := s.state.Matches[matchID]
 	if rec == nil || rec.Match.State != MatchRunning {
-		return false
+		return Lease{}, false
 	}
 	now := s.nowUTC()
 	if (rec.Match.StartsAt != nil && now.Before(*rec.Match.StartsAt)) ||
 		(rec.Match.EndsAt != nil && !now.Before(*rec.Match.EndsAt)) {
-		return false
+		return Lease{}, false
 	}
 	if s.expireLeasesLocked(rec, now) > 0 {
 		_ = s.persistLocked()
 	}
 	lease := rec.Leases[leaseID]
-	return lease != nil && lease.State == "active" && lease.WorkID == workID
+	if lease == nil || lease.State != "active" || lease.WorkID != workID {
+		return Lease{}, false
+	}
+	return *lease, true
+}
+
+// RenewLease extends an active reservation without changing its reserved cost.
+func (s *Service) RenewLease(matchID, leaseID string, request RenewLeaseRequest) (Lease, error) {
+	if request.TTLSeconds < 1 || request.TTLSeconds > 86400 {
+		return Lease{}, problem(400, "invalid_lease_ttl", "ttl_seconds must be between 1 and 86400")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowUTC()
+	rec, err := s.runningRecordLocked(matchID, now)
+	if err != nil {
+		return Lease{}, err
+	}
+	expired := s.expireLeasesLocked(rec, now)
+	lease := rec.Leases[leaseID]
+	if lease == nil {
+		if expired > 0 {
+			_ = s.persistLocked()
+		}
+		return Lease{}, problem(404, "lease_not_found", "lease %q was not found", leaseID)
+	}
+	if lease.State != "active" {
+		if expired > 0 {
+			_ = s.persistLocked()
+		}
+		return Lease{}, problem(409, "lease_not_active", "lease %q is %s", leaseID, lease.State)
+	}
+	lease.ExpiresAt = now.Add(time.Duration(request.TTLSeconds) * time.Second)
+	rec.Match.UpdatedAt = now
+	s.appendAuditLocked(rec, "lease.renewed", lease.ID, lease)
+	if err := s.persistLocked(); err != nil {
+		return Lease{}, err
+	}
+	return *lease, nil
 }
 
 // ReleaseLease requeues work when ARTEX cannot open the corresponding native

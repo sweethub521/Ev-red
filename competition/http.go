@@ -176,6 +176,19 @@ func RegisterRoutesWithHooks(mux *http.ServeMux, service *Service, hooks RouteHo
 		}
 		writeJSON(w, http.StatusOK, lease)
 	})
+	mux.HandleFunc("POST /api/competition/matches/{id}/leases/{leaseID}/renew", func(w http.ResponseWriter, r *http.Request) {
+		var request RenewLeaseRequest
+		if err := decodeRequest(w, r, &request); err != nil {
+			writeError(w, err)
+			return
+		}
+		lease, err := service.RenewLease(r.PathValue("id"), r.PathValue("leaseID"), request)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, lease)
+	})
 	mux.HandleFunc("GET /api/competition/matches/{id}/budget", func(w http.ResponseWriter, r *http.Request) {
 		budget, err := service.Budget(r.PathValue("id"))
 		if err != nil {
