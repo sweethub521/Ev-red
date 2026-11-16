@@ -37,7 +37,10 @@ export const auth = {
       if (parts.length !== 3) return null;
       // base64url → base64
       const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-      const username: string = payload.sub ?? "ARTEX";
+      // Older JWTs carried ARTEX as their subject. Present those as the new
+      // operator identity; their signature and expiry remain authoritative.
+      const subject: string = payload.sub ?? "Ev-red Operator";
+      const username = subject === "ARTEX" ? "Ev-red Operator" : subject;
       return { id: "1", name: username, username, email: "", avatar: "", role: "operator" };
     } catch {
       return null;
