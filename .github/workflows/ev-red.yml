@@ -38,6 +38,7 @@ jobs:
           git fetch --no-tags artex 6997a4661921395072290becc50380db8dacb04e
           git read-tree --reset -u 6997a4661921395072290becc50380db8dacb04e
 
+          rm -rf .github/workflows
           mkdir -p competition docs/ev-red server .github/workflows
           cp -a "$overlay_dir/competition/." competition/
           cp "$overlay_dir/docs/competition-api.md" docs/ev-red/competition-api.md
