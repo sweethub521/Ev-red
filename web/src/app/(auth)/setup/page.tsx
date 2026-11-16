@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { useTranslation } from "react-i18next";
+import { Target } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,7 +54,7 @@ export default function SetupPage() {
     try {
       const { token } = await api.initPassword(password);
       auth.setToken(token);
-      router.replace("/function/tasks");
+      router.replace("/dashboard");
     } catch (err) {
       setError(err);
     } finally {
@@ -66,14 +67,15 @@ export default function SetupPage() {
   return (
     <div className="flex h-dvh">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
+      <div className="evred-auth-panel hidden flex-col items-center justify-center p-12 text-center lg:flex lg:w-1/3">
         <div className="relative flex items-center justify-center">
           <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
           <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
           <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
+          <div className="evred-auth-mark relative"><Target className="size-20" /></div>
         </div>
+        <p className="mt-8 text-xl font-bold tracking-[0.24em] uppercase">Ev-red</p>
+        <p className="mt-3 max-w-xs text-sm text-white/65">Red Team Competition Control</p>
       </div>
 
       {/* Right panel */}
