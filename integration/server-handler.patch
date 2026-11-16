@@ -1,7 +1,7 @@
 diff --git a/server/server.go b/server/server.go
 --- a/server/server.go
 +++ b/server/server.go
-@@
+@@ -795,6 +795,7 @@
  func (s *Server) Handler() http.Handler {
  	mux := http.NewServeMux()
  	s.registerSideRoutes(mux)
