@@ -21,7 +21,6 @@ import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
-import { SidebarSupportCard } from "./sidebar-support-card";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { t } = useTranslation();
@@ -43,10 +42,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
-              <Link prefetch={false} href="/function/tasks">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/logo.png" alt="ARTEX" width={40} height={40} className="shrink-0" />
-                <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+              <Link prefetch={false} href="/dashboard" className="gap-3">
+                <span className="evred-mark" aria-hidden="true">E</span>
+                <span className="flex flex-col leading-none">
+                  <span className="font-bold tracking-[0.18em] text-sm uppercase">{APP_CONFIG.name}</span>
+                  <span className="mt-1 text-[9px] font-medium tracking-[0.16em] text-muted-foreground uppercase">Red team control</span>
+                </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
