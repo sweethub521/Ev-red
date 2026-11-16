@@ -6,20 +6,15 @@ import { usePathname } from "next/navigation";
 
 import { useTranslation } from "react-i18next";
 
-import { LanguageSwitcher } from "@/components/language-switcher";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-import { EgressIpNavbar, EgressIpProvider } from "./egress-ip-banner";
+import { EgressIpProvider } from "./egress-ip-banner";
 import { LiveClock } from "./live-clock";
 import { AccountSwitcher } from "./sidebar/account-switcher";
-import { LayoutControls } from "./sidebar/layout-controls";
-import { SearchDialog } from "./sidebar/search-dialog";
-import { ThemeSwitcher } from "./sidebar/theme-switcher";
-import { UpdateBadge } from "./update-badge";
 
 // 任务详情页保持原样：它自带头部/Tabs 与内边距，这里不再叠加全局头部和 padding。
 function isFullBleed(pathname: string) {
@@ -76,22 +71,16 @@ function MainContentInner({ children }: { children: ReactNode }) {
               orientation="vertical"
               className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
             />
-            <SearchDialog />
+            <span className="text-xs font-semibold tracking-[0.16em] text-muted-foreground uppercase">授权演练环境</span>
           </div>
-          <div className="min-w-0 flex-1">
-            <EgressIpNavbar />
-          </div>
+          <div className="min-w-0 flex-1" />
           <div className="flex shrink-0 items-center gap-2">
             <LiveClock />
             {version && (
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">
-                {t("common.version")} · {version}
+              <span className="font-medium text-muted-foreground text-[10px] tabular-nums">
+                EV-RED · {t("common.version")} {version}
               </span>
             )}
-            <UpdateBadge />
-            <LanguageSwitcher />
-            <LayoutControls />
-            <ThemeSwitcher />
             <AccountSwitcher users={[currentUser]} />
           </div>
         </div>
