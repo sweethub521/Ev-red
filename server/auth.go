@@ -83,10 +83,15 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 	return buf, nil
 }
 
-// signJWT issues a 7-day HS256 token for user ARTEX.
+// The single local operator identity is branded Ev-red.  Existing ARTEX tokens
+// remain valid until expiry because authorization only verifies their signature.
+const operatorUsername = "Ev-red Operator"
+const legacyOperatorUsername = "ARTEX"
+
+// signJWT issues a 7-day HS256 token for the Ev-red operator.
 func signJWT(key []byte) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject:   "ARTEX",
+		Subject:   operatorUsername,
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	}).SignedString(key)
@@ -274,7 +279,10 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeProductError(w, 400, "invalid_request", "请求格式错误", nil)
 		return
 	}
-	if req.Username != "ARTEX" {
+	// Permit the historical fixed username during the transition so a browser
+	// holding an older static frontend cannot lock its owner out. New UI always
+	// sends operatorUsername and all newly issued tokens carry the Ev-red name.
+	if req.Username != operatorUsername && req.Username != legacyOperatorUsername {
 		writeProductError(w, 401, "invalid_credentials", "用户名或密码错误", nil)
 		return
 	}
